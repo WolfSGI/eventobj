@@ -11,11 +11,12 @@ authors = [
 requires-python = ">=3.11"
 classifiers = ["License :: OSI Approved :: MIT License"]
 dependencies = [
-  "signature_registries"
+  "signature_registries >= 0.2"
 ]
 
 [project.optional-dependencies]
 test = [
+    'prejudice',
     'pytest',
 ]
 

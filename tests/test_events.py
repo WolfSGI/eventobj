@@ -1,6 +1,7 @@
 import pytest
 from unittest.mock import Mock, call
 from eventobj import Event, ObjectEvent, Events
+from prejudice.errors import ConstraintError
 
 
 def test_basic_usecase():
@@ -28,7 +29,7 @@ def test_basic_usecase_naming_conflict():
     def very_simple_handler(event):
         mock.touch(event)
 
-    with pytest.raises(AssertionError):
+    with pytest.raises(ValueError):
         @events.register(Event, name="test")
         def other_simple_handler(event):
             mock.touch(event)
@@ -244,3 +245,127 @@ def test_complex_event_dispatch():
     mock.touch.assert_has_calls(
         (call("got ('abc', 42, False)"),), any_order=True
     )
+
+
+def test_object_event_generic_types():
+
+    class ListEvent(ObjectEvent):
+
+        def __init__(self, obj: list[str] | list[int]):
+            self.obj = obj
+
+    events = Events()
+    mock = Mock()
+
+    @events.register(ListEvent, list[str])
+    def handler_for_strings(event):
+        mock.touch('strings')
+
+    @events.register(ListEvent, list[int])
+    def handler_for_integers(event):
+        mock.touch('integers')
+
+    events.notify(ListEvent(["a", "b"]))
+    assert mock.touch.mock_calls == [call("strings")]
+
+    mock.reset_mock()
+    events.notify(ListEvent([1, 2]))
+    assert mock.touch.mock_calls == [call("integers")]
+
+    with pytest.raises(ValueError):
+        events.register(ListEvent, list[bytes])(handler_for_strings)
+
+
+def is_published(event):
+    if event.obj != "published":
+        raise ConstraintError("Not published.")
+
+
+def test_notify_conditions():
+    events = Events()
+    mock = Mock()
+
+    @events.register(ObjectEvent, str, conditions=(is_published,))
+    def handler_for_published(event):
+        mock.touch(event.obj)
+
+    events.notify(ObjectEvent("draft"))
+    mock.touch.assert_not_called()
+
+    events.notify(ObjectEvent("published"))
+    mock.touch.assert_called_once_with("published")
+
+
+def test_notify_conditions_only_skip_their_handler():
+    events = Events()
+    mock = Mock()
+
+    @events.register(ObjectEvent, str, order=1, conditions=(is_published,))
+    def handler_for_published(event):
+        mock.touch("published only")
+
+    @events.register(ObjectEvent, str, order=2)
+    def handler_for_all(event):
+        mock.touch("all")
+
+    events.notify(ObjectEvent("draft"))
+    assert mock.touch.mock_calls == [call("all")]
+
+    mock.reset_mock()
+    events.notify(ObjectEvent("published"))
+    assert mock.touch.mock_calls == [call("published only"), call("all")]
+
+
+def test_notify_conditions_must_all_pass():
+
+    def refuse(event):
+        raise ConstraintError("Refused.")
+
+    events = Events()
+    mock = Mock()
+    events.register(
+        ObjectEvent, str, conditions=(is_published, refuse))(mock.touch)
+    events.notify(ObjectEvent("published"))
+    mock.touch.assert_not_called()
+
+
+def test_notify_conditions_errors_are_not_hidden():
+
+    def broken(event):
+        raise KeyError("A bug.")
+
+    events = Events()
+    events.register(ObjectEvent, str, conditions=(broken,))(Mock())
+    with pytest.raises(KeyError):
+        events.notify(ObjectEvent("published"))
+
+
+def test_event_with_several_arguments():
+    """Each argument has to be accepted by the event."""
+
+    class Page: ...
+    class HomePage(Page): ...
+
+    class Moved(Event):
+
+        def __init__(self, obj: Page, position: int):
+            self.obj = obj
+            self.position = position
+
+        def __dispatch__(self):
+            return self.obj, self.position
+
+    events = Events()
+    called = []
+
+    @events.register(Moved, HomePage, int)
+    def home_moved(event):
+        called.append(event.position)
+
+    # More specific for the first argument, but wrong for the second.
+    with pytest.raises(ValueError):
+        events.register(Moved, HomePage, str)(home_moved)
+
+    events.notify(Moved(HomePage(), 1))
+    events.notify(Moved(Page(), 2))
+    assert called == [1]

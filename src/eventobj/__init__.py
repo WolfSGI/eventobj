@@ -1,11 +1,7 @@
+from inspect import Parameter, signature
 from uuid import uuid4
 from typing import Any, Type
-from signature_registries import Registry, Proxy
-from plum import Signature
-
-
-def event_sorter(result: tuple[Signature, Proxy]):
-    return result[1].__metadata__.order
+from signature_registries import Registry, Signature, by_order
 
 
 class Event:
@@ -23,12 +19,23 @@ class ObjectEvent(Event):
         return (self.obj,)
 
 
+def signature_of_event(event_type: Type[Event]) -> Signature:
+    """The types expected by the constructor of an event."""
+    parameters = signature(event_type, eval_str=True).parameters
+    return Signature(*[
+        Any if parameter.annotation is Parameter.empty
+        else parameter.annotation
+        for parameter in parameters.values()
+        if parameter.kind is not Parameter.KEYWORD_ONLY
+    ])
+
+
 class Events(Registry):
 
     def register(self, event_type: Type[Event], *args, name=None, **kwargs):
-        event_signature = Signature.from_callable(event_type)
-        handler_signature = Signature(*args)
-        if not event_signature >= handler_signature:
+        expected = signature_of_event(event_type)
+        handled = Signature(*args)
+        if not handled.is_covered_by(expected):
             raise ValueError(
                 'Arguments do not match required event signature')
 
@@ -38,5 +45,6 @@ class Events(Registry):
 
     def notify(self, event: Event):
         args = event.__dispatch__()
-        for handler in self.lookup(event, *args, None, sorter=event_sorter):
-            handler(event)
+        for handler in self.lookup(event, *args, sorter=by_order):
+            if not handler.__evaluate__(event):
+                handler(event)
