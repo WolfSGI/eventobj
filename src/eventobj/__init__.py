@@ -1,12 +1,13 @@
-from inspect import Parameter, signature
+from functools import cache
+from inspect import signature
 from uuid import uuid4
-from typing import Any, Type
+from typing import Any, Type, get_args
 from signature_registries import Registry, Signature, by_order
 
 
 class Event:
 
-    def __dispatch__(self):
+    def __dispatch__(self) -> tuple[Any, ...]:
         return ()
 
 
@@ -15,19 +16,19 @@ class ObjectEvent(Event):
     def __init__(self, obj: Any):
         self.obj = obj
 
-    def __dispatch__(self):
+    def __dispatch__(self) -> tuple[Any]:
         return (self.obj,)
 
 
+@cache
 def signature_of_event(event_type: Type[Event]) -> Signature:
-    """The types expected by the constructor of an event."""
-    parameters = signature(event_type, eval_str=True).parameters
-    return Signature(*[
-        Any if parameter.annotation is Parameter.empty
-        else parameter.annotation
-        for parameter in parameters.values()
-        if parameter.kind is not Parameter.KEYWORD_ONLY
-    ])
+    """The types announced by `__dispatch__`."""
+    dispatch = signature(event_type.__dispatch__, eval_str=True)
+    types = get_args(dispatch.return_annotation)
+    if types[-1:] == (...,):
+        # `tuple[Any, ...]`, on `Event`: its subclasses choose their values.
+        return Signature()
+    return Signature(*types)
 
 
 class Events(Registry):
@@ -44,7 +45,20 @@ class Events(Registry):
         return super().register((event_type, *args), name=name, **kwargs)
 
     def notify(self, event: Event):
-        args = event.__dispatch__()
-        for handler in self.lookup(event, *args, sorter=by_order):
+        for handler in sorted(self.handlers(event), key=by_order):
             if not handler.__evaluate__(event):
                 handler(event)
+
+    def handlers(self, event: Event):
+        """Each handler reads the event as the type it is registered for."""
+        for registered, handler in self.items():
+            event_type = registered.types[0]
+            if isinstance(event, event_type):
+                values = event_type.__dispatch__(event)
+                expected = signature_of_event(event_type)
+                if not expected.match(values, None):
+                    raise TypeError(
+                        f"{event!r} does not give {expected} "
+                        f"to the handlers of {event_type.__name__}.")
+                if registered.match((event, *values), None):
+                    yield handler

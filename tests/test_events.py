@@ -1,3 +1,4 @@
+from typing import Any
 import pytest
 from unittest.mock import Mock, call
 from eventobj import Event, ObjectEvent, Events
@@ -132,6 +133,9 @@ def test_event_typing():
             """
             self.obj = obj
 
+        def __dispatch__(self) -> tuple[str]:
+            return (self.obj,)
+
 
     @events.register(SomeEvent, str)
     def handler2_for_str(event):
@@ -225,7 +229,7 @@ def test_complex_event_dispatch():
             self.val2 = val2
             self.val3 = val3
 
-        def __dispatch__(self):
+        def __dispatch__(self) -> tuple[str, int, Any]:
             return (self.val1, self.val2, self.val3)
 
 
@@ -253,6 +257,9 @@ def test_object_event_generic_types():
 
         def __init__(self, obj: list[str] | list[int]):
             self.obj = obj
+
+        def __dispatch__(self) -> tuple[list[str] | list[int]]:
+            return (self.obj,)
 
     events = Events()
     mock = Mock()
@@ -352,7 +359,7 @@ def test_event_with_several_arguments():
             self.obj = obj
             self.position = position
 
-        def __dispatch__(self):
+        def __dispatch__(self) -> tuple[Page, int]:
             return self.obj, self.position
 
     events = Events()
@@ -369,3 +376,80 @@ def test_event_with_several_arguments():
     events.notify(Moved(HomePage(), 1))
     events.notify(Moved(Page(), 2))
     assert called == [1]
+
+
+def test_handler_for_every_event():
+    events = Events()
+    called = []
+    events.register(ObjectEvent, str, order=2)(lambda e: called.append("str"))
+    events.register(Event, order=1)(lambda e: called.append("all"))
+    events.notify(ObjectEvent("a"))
+    assert called == ["all", "str"]
+    events.notify(ObjectEvent(1))
+    events.notify(Event())
+    assert called == ["all", "str", "all", "all"]
+
+
+def test_types_come_from_dispatch():
+
+    class Edited(ObjectEvent):
+
+        def __init__(self, obj: str, user: int):
+            self.obj = obj
+            self.user = user
+
+        def __dispatch__(self) -> tuple[str]:
+            return (self.obj,)
+
+    events = Events()
+    called = []
+    events.register(Edited, str)(called.append)
+    with pytest.raises(ValueError):
+        events.register(Edited, str, int)(called.append)
+    events.notify(Edited("a", 1))
+    assert len(called) == 1
+
+
+class User: ...
+
+
+class UserEvent(Event):
+
+    def __init__(self, user: User):
+        self.user = user
+
+    def __dispatch__(self) -> tuple[User]:
+        return (self.user,)
+
+
+def test_handlers_read_the_event_as_their_own_type():
+
+    class UserAction(UserEvent):
+
+        def __init__(self, user: User, obj: Any):
+            self.user = user
+            self.obj = obj
+
+        def __dispatch__(self) -> tuple[User, Any]:  # type: ignore[override]
+            return self.user, self.obj
+
+    events = Events()
+    called = []
+    events.register(UserEvent, User)(lambda e: called.append("user"))
+    events.register(UserAction, User, str)(lambda e: called.append("str"))
+    events.register(UserAction, User, int)(lambda e: called.append("int"))
+    events.notify(UserAction(User(), "a"))
+    assert called == ["user", "str"]
+
+
+def test_event_not_giving_what_its_type_announces():
+
+    class Wrong(UserEvent):
+
+        def __init__(self, user: str):
+            self.user = user
+
+    events = Events()
+    events.register(UserEvent, User)(Mock())
+    with pytest.raises(TypeError, match="UserEvent"):
+        events.notify(Wrong("bob"))
