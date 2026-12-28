@@ -1,23 +1,38 @@
 [build-system]
-requires = ["setuptools"]
+requires = ["setuptools >= 77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "eventobj"
 version = "0.1"
+description = "Events, handled by their type and by the types of the values they carry"
+readme = "README.md"
+license = "MIT"
 authors = [
     {name = "Souheil Chelfouh", email = "trollfot@gmail.com"},
 ]
 requires-python = ">=3.11"
-classifiers = ["License :: OSI Approved :: MIT License"]
-dependencies = [
-  "signature_registries >= 0.2"
+classifiers = [
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Software Development :: Libraries :: Python Modules",
 ]
+dependencies = [
+    "signature_registries >= 0.2",
+]
+
+[project.urls]
+Repository = "https://github.com/WolfSGI/eventobj"
 
 [project.optional-dependencies]
 test = [
-    'prejudice',
-    'pytest',
+    "prejudice",
+    "pytest",
 ]
 
 [tool.setuptools.packages.find]
